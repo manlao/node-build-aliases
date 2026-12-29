@@ -22,19 +22,19 @@ List all aliases
 nodenv aliases
 ```
 
-Update aliases from nodejs.org
+Update aliases from nodejs.org and recreate missing symlinks for installed versions
 
 ```shell
 nodenv aliases --update
 ```
 
-Update aliases from nodejs.org and upgrade installed aliases
+Update aliases from nodejs.org, recreate missing symlinks for installed versions and upgrade installed aliases
 
 ```shell
 nodenv aliases --update --upgrade
 ```
 
-Update aliases from nodejs.org, upgrade installed aliases and enable corepack
+Update aliases from nodejs.org, recreate missing symlinks for installed versions, upgrade installed aliases and enable corepack
 
 ```shell
 nodenv aliases --update --upgrade-and-enable-corepack

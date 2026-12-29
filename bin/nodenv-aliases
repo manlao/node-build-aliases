@@ -78,10 +78,10 @@ resolve_aliases() {
 }
 
 get_aliases() {
-  local PATTERN ITEM PREFIX="${1:+$1/}" ALIASES=() DIRS=()
-  PATTERN="$(aliases_path)/$PREFIX*"
+  local ALIASES_PATH ITEM PREFIX="${1:+$1/}" ALIASES=() DIRS=()
+  ALIASES_PATH=$(aliases_path)
 
-  for ITEM in $PATTERN; do
+  for ITEM in "$ALIASES_PATH/$PREFIX"*; do
     if [ -f "$ITEM" ]; then
       ALIASES+=("$PREFIX${ITEM##*/}")
     elif [ -d "$ITEM" ]; then
@@ -96,6 +96,39 @@ get_aliases() {
   done
 
   echo "${ALIASES[@]}"
+}
+
+link_alias() {
+  local ALIAS="$1" VERSION="$2" VERSIONS_PATH="$3" TARGET LINK
+  LINK="$VERSIONS_PATH/$ALIAS"
+  TARGET="$(<"$(aliases_path)/$ALIAS")"
+
+  if [ "$TARGET" != "$VERSION" ]; then
+    link_alias "$TARGET" "$VERSION" "$VERSIONS_PATH"
+    [ -L "$VERSIONS_PATH/$TARGET" ] || return 0
+  fi
+
+  TARGET="$VERSIONS_PATH/$TARGET"
+  if [ -L "$LINK" ]; then
+    [ "$(resolve_link "$LINK")" != "$TARGET" ] || return 0
+    rm -f "$LINK"
+  elif [ -e "$LINK" ]; then
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$LINK")"
+  ln -s "$TARGET" "$LINK"
+  echo "Alias: $ALIAS -> ${TARGET#"$VERSIONS_PATH/"}"
+}
+
+link_installed_aliases() {
+  local VERSION="$1" VERSIONS_PATH ALIASES ALIAS
+  VERSIONS_PATH="$(nodenv root)/versions"
+  [ -d "$VERSIONS_PATH/$VERSION" ] || return 0
+  IFS=" " read -ra ALIASES <<<"$(resolve_aliases "$VERSION")"
+  for ALIAS in "${ALIASES[@]}"; do
+    link_alias "$ALIAS" "$VERSION" "$VERSIONS_PATH"
+  done
 }
 
 get_alias_info() {
@@ -190,46 +223,50 @@ update() {
   echo "$LATEST" >"$ALIASES_PATH/node"
 
   local VERSIONS_PATH ALIASES ALIAS DEFINITION
-  local CONFIGURED=() CONFIGURED_VERSION ALREADY_CONFIGURED
+  local INSTALLED_ALIASES=() CONFIGURED=() CONFIGURED_VERSION ALREADY_CONFIGURED
   VERSIONS_PATH="$(nodenv root)/versions"
   IFS=" " read -ra ALIASES <<<"$(get_aliases)"
 
-  for ALIAS in "${ALIASES[@]}"; do
-    if [ -L "$VERSIONS_PATH/$ALIAS" ]; then
-      DEFINITION=$(resolve_definition "$ALIAS")
-
-      if [ "$1" = "--upgrade" ] || [ "$1" = "--upgrade-and-enable-corepack" ]; then
-        # Install the concrete version first, keeping the old installation and
-        # alias usable if installation fails. Repair aliases even with -s.
-        nodenv install -s "$DEFINITION"
-        ln -sfn "$VERSIONS_PATH/$DEFINITION" "$VERSIONS_PATH/$ALIAS"
-
-        if [ "$1" = "--upgrade-and-enable-corepack" ]; then
-          ALREADY_CONFIGURED=
-          for CONFIGURED_VERSION in "${CONFIGURED[@]}"; do
-            if [ "$CONFIGURED_VERSION" = "$DEFINITION" ]; then
-              ALREADY_CONFIGURED=1
-              break
-            fi
-          done
-          [ -z "$ALREADY_CONFIGURED" ] || continue
-
-          # Bootstrap with the bundled npm CLI, even if npm is already a
-          # Corepack shim. Explicit version and prefix keep installation local
-          # to this Node version. exec needs no existing command shim.
-          NODENV_VERSION="$DEFINITION" nodenv exec node "$VERSIONS_PATH/$DEFINITION/lib/node_modules/npm/bin/npm-cli.js" install -g --prefix "$VERSIONS_PATH/$DEFINITION" corepack
-          nodenv rehash
-          NODENV_VERSION="$DEFINITION" nodenv exec corepack enable --install-directory "$VERSIONS_PATH/$DEFINITION/bin" npm pnpm yarn
-          nodenv rehash
-          CONFIGURED+=("$DEFINITION")
-        fi
-      else
-        local REALPATH
-        REALPATH=$(realpath "$VERSIONS_PATH/$ALIAS")
-        if [ "${REALPATH##*/}" != "$DEFINITION" ]; then
-          rm -f "${VERSIONS_PATH:?}/${ALIAS:?}"
-        fi
+  if [ "$1" = "--upgrade" ] || [ "$1" = "--upgrade-and-enable-corepack" ]; then
+    for ALIAS in "${ALIASES[@]}"; do
+      if [ -L "$VERSIONS_PATH/$ALIAS" ]; then
+        INSTALLED_ALIASES+=("$ALIAS")
       fi
+    done
+
+    for ALIAS in "${INSTALLED_ALIASES[@]}"; do
+      DEFINITION=$(resolve_definition "$ALIAS")
+      nodenv install -s "$DEFINITION"
+      link_alias "$ALIAS" "$DEFINITION" "$VERSIONS_PATH"
+
+      if [ "$1" = "--upgrade-and-enable-corepack" ]; then
+        ALREADY_CONFIGURED=
+        for CONFIGURED_VERSION in "${CONFIGURED[@]}"; do
+          if [ "$CONFIGURED_VERSION" = "$DEFINITION" ]; then
+            ALREADY_CONFIGURED=1
+            break
+          fi
+        done
+        [ -z "$ALREADY_CONFIGURED" ] || continue
+
+        # Bootstrap with the bundled npm CLI, even if npm is already a
+        # Corepack shim. Explicit version and prefix keep installation local
+        # to this Node version. exec needs no existing command shim.
+        NODENV_VERSION="$DEFINITION" nodenv exec node "$VERSIONS_PATH/$DEFINITION/lib/node_modules/npm/bin/npm-cli.js" install -g --prefix "$VERSIONS_PATH/$DEFINITION" corepack
+        nodenv rehash
+        NODENV_VERSION="$DEFINITION" nodenv exec corepack enable --install-directory "$VERSIONS_PATH/$DEFINITION/bin" npm pnpm yarn
+        nodenv rehash
+        CONFIGURED+=("$DEFINITION")
+      fi
+    done
+  fi
+
+  for ALIAS in "${ALIASES[@]}"; do
+    DEFINITION=$(resolve_definition "$ALIAS")
+    if [ -d "$VERSIONS_PATH/$DEFINITION" ]; then
+      link_alias "$ALIAS" "$DEFINITION" "$VERSIONS_PATH"
+    elif [ -L "$VERSIONS_PATH/$ALIAS" ]; then
+      rm -f "$VERSIONS_PATH/$ALIAS"
     fi
   done
 
@@ -282,7 +319,7 @@ case "$#" in
       nodenv help --usage aliases >&2
     fi
     ;;
-  --resolve_definition | --resolve_aliases)
+  --resolve_definition | --resolve_aliases | --link_installed_aliases)
     "${1##*-}" "$2"
     ;;
   *)

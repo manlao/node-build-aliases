@@ -24,6 +24,7 @@ resolve_versions() {
             exit 1 ;;
         esac
       elif [ -n "$SKIP_EXISTING" ]; then
+        nodenv aliases --link_installed_aliases "$VERSION_NAME"
         exit 0
       fi
     fi
@@ -33,16 +34,7 @@ resolve_versions() {
 alias_versions() {
   if [ "$STATUS" -eq 0 ] && [ -n "$VERSION_NAME" ]; then
     if [ -f "$(nodenv aliases --definitions_path)/$VERSION_NAME" ] || [ -f "$(nodenv aliases --plugin_definitions_path)/$VERSION_NAME" ]; then
-      local ALIASES ALIAS
-      IFS=" " read -ra ALIASES <<< "$(nodenv aliases --resolve_aliases "$VERSION_NAME")"
-
-      for ALIAS in "${ALIASES[@]}"; do
-        if [ -n "$ALIAS" ] && [ ! -L "$NODENV_ROOT/versions/$ALIAS" ]; then
-          mkdir -p "$(dirname "$NODENV_ROOT/versions/$ALIAS")"
-          ln -sf "${PREFIX:-$NODENV_ROOT/versions/$VERSION_NAME}" "$NODENV_ROOT/versions/$ALIAS"
-          echo "Alias: $ALIAS -> $VERSION_NAME"
-        fi
-      done
+      nodenv aliases --link_installed_aliases "$VERSION_NAME"
     fi
   fi
 }
